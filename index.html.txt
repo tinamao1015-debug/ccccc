@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>🏪 Smart Checkout AI 智慧結帳系統</title>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f1f5f9; margin: 0; padding: 20px; display: flex; flex-direction: column; align-items: center; }
+        .container { background: white; padding: 25px; border-radius: 12px; box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1); max-width: 500px; width: 100%; text-align: center; }
+        h1 { color: #0f172a; margin-bottom: 5px; font-size: 24px; }
+        h3 { color: #64748b; margin-top: 0; font-size: 14px; margin-bottom: 20px; }
+        button { background-color: #10b981; color: white; border: none; padding: 12px 24px; font-size: 16px; border-radius: 6px; cursor: pointer; font-weight: bold; width: 100%; margin-bottom: 20px; transition: 0.2s; }
+        button:hover { background-color: #059669; }
+        #webcam-container { margin: 15px 0; border: 4px solid #e2e8f0; border-radius: 8px; overflow: hidden; display: inline-block; background: #000; height: 200px; width: 200px; }
+        #result-box { text-align: left; padding: 15px; border-left: 5px solid #94a3b8; background-color: #f8fafc; border-radius: 4px; margin-top: 15px; display: none; }
+        .product-name { margin: 0 0 5px 0; color: #065f46; font-size: 18px; font-weight: bold; }
+        .detail { margin: 3px 0; color: #334155; font-size: 14px; }
+        .sdg-tip { margin-top: 10px; color: #047857; font-size: 13px; font-weight: bold; border-top: 1px dashed #6ee7b7; padding-top: 8px; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>🏪 Smart Checkout AI</h1>
+    <h3>前台全自動提高效率 × 後台數據化減少浪費 (SDG 12)</h3>
+    
+    <button type="button" onclick="init()">開啟視訊鏡頭辨識</button>
+    
+    <div>
+        <div id="webcam-container"></div>
+    </div>
+
+    <div id="result-box">
+        <p class="product-name" id="res-name">【系統狀態】等待商品置入盤中...</p>
+        <p class="detail" id="res-conf"><b>AI 置信度：</b> -</p>
+        <p class="detail" id="res-price"><b>單價：</b> NT$ 0</p>
+        <p class="sdg-tip" id="res-tip"><b>🌱 SDG 12 減廢備料指導：</b><br>請將麵包放置於鏡頭前。</p>
+    </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@latest/dist/teachablemachine-image.min.js"></script>
+
+<script type="text/javascript">
+    // 🟢 你的專屬 Teachable Machine 模型網址
+    const URL = "https://teachablemachine.withgoogle.com/models/AtHUd4_Ql/";
+
+    // 商品定價與減廢大數據邏輯 (肉鬆麵包、蔥麵包、麻花捲、可頌、可麗露)
+    const PRODUCT_CONFIG = {
+        "肉鬆麵包": { price: 38, tip: "學區與下班時段熱銷，明早可提前備料。" },
+        "蔥麵包": { price: 30, tip: "保存期限極短。若此時段銷量未達標，明日建議減產 15% 避免報廢。" },
+        "麻花捲": { price: 25, tip: "屬於傳統熱銷品，銷量穩定，明日可維持常態常備量。" },
+        "可頌": { price: 45, tip: "高單價西點。目前銷量符合預期，切勿過量製作影響毛利。" },
+        "可麗露": { price: 65, tip: "高端法式甜點，適合精準限量生產，今日利潤核心，建議維持現狀。" },
+        "Background": { price: 0, tip: "無商品（空餐盤）" }
+    };
+
+    let model, webcam, maxPredictions;
+
+    async function init() {
+        const modelURL = URL + "model.json";
+        const metadataURL = URL + "metadata.json";
+
+        // 載入模型
+        model = await tmImage.load(modelURL, metadataURL);
+        maxPredictions = model.getTotalClasses();
+
+        // 設定相機 (200x200 像素)
+        const flip = true; 
+        webcam = new tmImage.Webcam(200, 200, flip); 
+        await webcam.setup(); 
+        await webcam.play();
+        window.requestAnimationFrame(loop);
+
+        document.getElementById("webcam-container").appendChild(webcam.canvas);
+        document.getElementById("result-box").style.display = "block";
+    }
+
+    async function loop() {
+        webcam.update(); 
+        await predict();
+        window.requestAnimationFrame(loop);
+    }
+
+    async function predict() {
+        const prediction = await model.predict(webcam.canvas);
+        
+        // 找出機率最高的品項
+        let maxIdx = 0;
+        let maxProb = 0;
+        for (let i = 0; i < maxPredictions; i++) {
+            if (prediction[i].probability > maxProb) {
+                maxProb = prediction[i].probability;
+                maxIdx = i;
+            }
+        }
+
+        const bestMatch = prediction[maxIdx].className;
+        const confidence = (maxProb * 100).toFixed(1) + "%";
+
+        const resultBox = document.getElementById("result-box");
+
+        // 如果辨識率大於 60% 且不是背景，就顯示資料
+        if (maxProb > 0.60 && bestMatch !== "Background") {
+            const config = PRODUCT_CONFIG[bestMatch] || { price: 0, tip: "無資料" };
+            
+            document.getElementById("res-name").innerText = "🎯 辨識商品：" + bestMatch;
+            document.getElementById("res-conf").innerHTML = "<b>AI 置信度：</b> " + confidence;
+            document.getElementById("res-price").innerHTML = "<b>單價：</b> NT$ " + config.price;
+            document.getElementById("res-tip").innerHTML = "<b>🌱 SDG 12 減廢備料指導：</b><br>" + config.tip;
+            
+            // 修正錯誤：移除多餘的 .style 呼叫
+            resultBox.style.borderLeftColor = "#10b981";
+            resultBox.style.backgroundColor = "#f0fdf4";
+        } else {
+            // 沒放東西或是背景
+            document.getElementById("res-name").innerText = "【系統狀態】等待商品置入盤中...";
+            document.getElementById("res-conf").innerHTML = "<b>AI 置信度：</b> -";
+            document.getElementById("res-price").innerHTML = "<b>單價：</b> NT$ 0";
+            document.getElementById("res-tip").innerHTML = "<b>🌱 SDG 12 減廢備料指導：</b><br>請將麵包放置於鏡頭前。";
+            
+            resultBox.style.borderLeftColor = "#94a3b8";
+            resultBox.style.backgroundColor = "#f8fafc";
+        }
+    }
+</script>
+</body>
+</html>
